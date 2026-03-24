@@ -9,8 +9,8 @@ local remote = bridge:WaitForChild("Remote").Value
 local seat = bridge:WaitForChild("Seat").Value
 local bridgeSeatNameValue = bridge:FindFirstChild("SeatName")
 local config = require(gui:WaitForChild("VehicleSystemsConfig"))
-local pluginConfigsFolder = gui:WaitForChild("PluginConfigs")
-local gaugesConfig = require(pluginConfigsFolder:WaitForChild("Gauges"))
+local IGNITION_KEYBOARD = Enum.KeyCode.I
+local IGNITION_CONTROLLER = Enum.KeyCode.ButtonB
 local ENTER_VEHICLE_KEY = (config.Keybinds and config.Keybinds.EnterVehicle) or Enum.KeyCode.R
 local EXIT_VEHICLE_KEY = (config.Keybinds and config.Keybinds.ExitVehicle) or Enum.KeyCode.Y
 
@@ -27,219 +27,78 @@ local seatName = (bridgeSeatNameValue and bridgeSeatNameValue:IsA("StringValue")
 local isPassengerSeat = string.match(seatName, "PassSeat$") ~= nil
 local isDriverSeat = not isPassengerSeat and (seat.Name == config.SeatName)
 
-local pluginSeatAccessFolder = bridge:FindFirstChild("PluginSeatAccess")
-local pluginRoleBySeatName = {}
-local pluginDriverRole = nil
-if pluginSeatAccessFolder then
-	local driverRoleValue = pluginSeatAccessFolder:FindFirstChild("DriverRole")
-	if driverRoleValue and driverRoleValue:IsA("StringValue") then
-		pluginDriverRole = driverRoleValue.Value
-	end
-	local roleBySeatFolder = pluginSeatAccessFolder:FindFirstChild("RoleBySeatName")
-	if roleBySeatFolder then
-		for _, child in ipairs(roleBySeatFolder:GetChildren()) do
-			if child:IsA("StringValue") and type(child.Name) == "string" and child.Name ~= "" then
-				pluginRoleBySeatName[child.Name] = child.Value
-			end
-		end
-	end
-end
-
-local seatScopedActionsBySeatName = {}
-local seatScopedActionsFolder = bridge:FindFirstChild("SeatScopedActions")
-if seatScopedActionsFolder then
-	for _, seatFolder in ipairs(seatScopedActionsFolder:GetChildren()) do
-		if seatFolder:IsA("Folder") and type(seatFolder.Name) == "string" and seatFolder.Name ~= "" then
-			local allowedActions = {}
-			for _, child in ipairs(seatFolder:GetChildren()) do
-				if child:IsA("BoolValue") and child.Value == true then
-					allowedActions[child.Name] = true
-				end
-			end
-			seatScopedActionsBySeatName[seatFolder.Name] = allowedActions
-		end
-	end
-end
-
-local entryActionRoles = {}
-local entryActionRolesFolder = bridge:FindFirstChild("EntryActionRoles")
-if entryActionRolesFolder then
-	for _, child in ipairs(entryActionRolesFolder:GetChildren()) do
-		if child:IsA("StringValue") and type(child.Name) == "string" and child.Name ~= "" then
-			entryActionRoles[child.Name] = child.Value
-		end
-	end
-end
-
-local windowActionByRole = {}
-local windowAllAction = nil
-local windowActionsFolder = bridge:FindFirstChild("WindowActions")
-if windowActionsFolder then
-	for _, child in ipairs(windowActionsFolder:GetChildren()) do
-		if child:IsA("StringValue") then
-			if child.Name == "All" then
-				windowAllAction = child.Value
-			else
-				windowActionByRole[child.Name] = child.Value
-			end
-		end
-	end
-end
-
 local function getSeatSuffix(name)
 	if type(name) ~= "string" then
 		return nil
 	end
-	local roleName = pluginRoleBySeatName[name]
-	if name == config.SeatName and type(pluginDriverRole) == "string" and pluginDriverRole ~= "" then
-		roleName = pluginDriverRole
+	local upper = string.upper(name)
+	if string.find(upper, "FR", 1, true) then
+		return "FR"
+	elseif string.find(upper, "FL", 1, true) then
+		return "FL"
+	elseif string.find(upper, "RR", 1, true) then
+		return "RR"
+	elseif string.find(upper, "RL", 1, true) then
+		return "RL"
 	end
-	if type(roleName) ~= "string" then
-		return nil
-	end
-	return string.match(roleName, "^Door(%u%u)$")
+	return nil
 end
 
 local passengerSeatSuffix = getSeatSuffix(seatName)
 
-local function getEntryRoleForSeatName(name)
-	if name == config.SeatName and type(pluginDriverRole) == "string" and pluginDriverRole ~= "" then
-		return pluginDriverRole
+local function getDoorRoleForSeatName(name)
+	local seatAccess = config.SeatAccess or {}
+	local explicit = seatAccess.DoorBySeatName and seatAccess.DoorBySeatName[name]
+	if type(explicit) == "string" and explicit ~= "" then
+		return explicit
 	end
-	return pluginRoleBySeatName[name]
+	if name == config.SeatName then
+		local driverRole = seatAccess.DriverDoorRole
+		if type(driverRole) == "string" and driverRole ~= "" then
+			return driverRole
+		end
+		return "DoorFL"
+	end
+	local suffix = getSeatSuffix(name)
+	if suffix then
+		return "Door" .. suffix
+	end
+	return nil
 end
 
 local function canUseActionForSeat(action)
 	if not isPassengerSeat then
 		return true
 	end
-	local allowedActions = seatScopedActionsBySeatName[seatName]
-	return allowedActions and allowedActions[action] == true or false
+	if not passengerSeatSuffix then
+		return false
+	end
+	return action == ("ToggleDoor" .. passengerSeatSuffix) or action == ("ToggleWindow" .. passengerSeatSuffix)
 end
 
 local actionByKey = {
+	[config.Keybinds.CycleHeadlights] = "CycleHeadlights",
+	[config.Keybinds.ToggleFog] = "ToggleFog",
+	[config.Keybinds.ToggleLeftSignal] = "ToggleLeftSignal",
+	[config.Keybinds.ToggleRightSignal] = "ToggleRightSignal",
+	[config.Keybinds.ToggleHazards] = "ToggleHazards",
+	[config.Keybinds.ToggleDoorFL] = "ToggleDoorFL",
+	[config.Keybinds.ToggleDoorFR] = "ToggleDoorFR",
+	[config.Keybinds.ToggleDoorRL] = "ToggleDoorRL",
+	[config.Keybinds.ToggleDoorRR] = "ToggleDoorRR",
+	[config.Keybinds.ToggleDoorSL] = "ToggleDoorSL",
+	[config.Keybinds.ToggleDoorSR] = "ToggleDoorSR",
+	[config.Keybinds.ToggleWindowFL] = "ToggleWindowFL",
+	[config.Keybinds.ToggleWindowFR] = "ToggleWindowFR",
+	[config.Keybinds.ToggleWindowRL] = "ToggleWindowRL",
+	[config.Keybinds.ToggleWindowRR] = "ToggleWindowRR",
+	[config.Keybinds.ToggleWindowsAll] = "ToggleWindowsAll",
+	[config.Keybinds.ToggleTrunk] = "ToggleTrunk",
+	[config.Keybinds.ToggleHood] = "ToggleHood",
+	[config.Keybinds.TogglePopups] = "TogglePopups",
+	[config.Keybinds.ToggleWipers] = "ToggleWipers",
+	[config.Keybinds.ToggleEmergency] = "ToggleEmergency",
 }
-
-local pluginKeybindsFolder = bridge:FindFirstChild("PluginKeybinds")
-if pluginKeybindsFolder then
-	for _, child in ipairs(pluginKeybindsFolder:GetChildren()) do
-		if child:IsA("StringValue") and type(child.Name) == "string" and child.Name ~= "" then
-			local keyCode = Enum.KeyCode[child.Value]
-			if keyCode then
-				actionByKey[keyCode] = child.Name
-			end
-		end
-	end
-end
-
-local pluginHoldBoolActionsByKey = {}
-local pluginHoldPhaseBindingsByKey = {}
-local pluginHeldActions = {}
-local pluginInputBindingsFolder = bridge:FindFirstChild("PluginInputBindings")
-if pluginInputBindingsFolder then
-	for _, child in ipairs(pluginInputBindingsFolder:GetChildren()) do
-		if child:IsA("Folder") and type(child.Name) == "string" and child.Name ~= "" then
-			local keyCodeValue = child:FindFirstChild("KeyCode")
-			local alternateKeyCodeValue = child:FindFirstChild("AlternateKeyCode")
-			local modeValue = child:FindFirstChild("Mode")
-			local stopSoundsValue = child:FindFirstChild("StopSounds")
-			local keyCode = keyCodeValue and keyCodeValue:IsA("StringValue") and Enum.KeyCode[keyCodeValue.Value] or nil
-			local alternateKeyCode = alternateKeyCodeValue and alternateKeyCodeValue:IsA("StringValue") and Enum.KeyCode[alternateKeyCodeValue.Value] or nil
-			local mode = modeValue and modeValue:IsA("StringValue") and modeValue.Value or "Tap"
-			local bindingSpec = {
-				Action = child.Name,
-				StopSounds = stopSoundsValue and stopSoundsValue:IsA("StringValue") and stopSoundsValue.Value or "",
-			}
-			local function registerBinding(targetKeyCode)
-				if not targetKeyCode then
-					return
-				end
-				if mode == "HoldBool" then
-					pluginHoldBoolActionsByKey[targetKeyCode] = child.Name
-				elseif mode == "HoldPhase" then
-					pluginHoldPhaseBindingsByKey[targetKeyCode] = bindingSpec
-				else
-					actionByKey[targetKeyCode] = child.Name
-				end
-			end
-			registerBinding(keyCode)
-			registerBinding(alternateKeyCode)
-		end
-	end
-end
-
-local pluginPowerActions = {}
-local pluginPowerActionsFolder = bridge:FindFirstChild("PluginPowerActions")
-if pluginPowerActionsFolder then
-	for _, child in ipairs(pluginPowerActionsFolder:GetChildren()) do
-		if child:IsA("BoolValue") and child.Value == true then
-			pluginPowerActions[child.Name] = true
-		end
-	end
-end
-
-local function cloneTableShallow(source)
-	local out = {}
-	for key, value in pairs(source or {}) do
-		out[key] = value
-	end
-	return out
-end
-
-local function mergePluginSounds(baseSounds, pluginFolder)
-	local merged = cloneTableShallow(baseSounds)
-	if not pluginFolder then
-		return merged
-	end
-	for _, soundFolder in ipairs(pluginFolder:GetChildren()) do
-		if soundFolder:IsA("Folder") and type(soundFolder.Name) == "string" and soundFolder.Name ~= "" then
-			local spec = cloneTableShallow(merged[soundFolder.Name])
-			for _, valueObj in ipairs(soundFolder:GetChildren()) do
-				if valueObj:IsA("StringValue") or valueObj:IsA("NumberValue") or valueObj:IsA("BoolValue") then
-					spec[valueObj.Name] = valueObj.Value
-				end
-			end
-			merged[soundFolder.Name] = spec
-		end
-	end
-	return merged
-end
-
-local function loadPluginClientAudioRules(pluginFolder)
-	local rules = {}
-	if not pluginFolder then
-		return rules
-	end
-	for _, ruleFolder in ipairs(pluginFolder:GetChildren()) do
-		if ruleFolder:IsA("Folder") then
-			local rule = {}
-			for _, valueObj in ipairs(ruleFolder:GetChildren()) do
-				if valueObj:IsA("StringValue") or valueObj:IsA("NumberValue") or valueObj:IsA("BoolValue") then
-					rule[valueObj.Name] = valueObj.Value
-				end
-			end
-			if type(rule.Type) == "string" and type(rule.State) == "string" and type(rule.Sound) == "string" then
-				table.insert(rules, rule)
-			end
-		end
-	end
-	return rules
-end
-
-local function parseStateList(listText)
-	local out = {}
-	if type(listText) ~= "string" then
-		return out
-	end
-	for token in string.gmatch(listText, "[^,]+") do
-		local trimmed = string.gsub(token, "^%s+", "")
-		trimmed = string.gsub(trimmed, "%s+$", "")
-		if trimmed ~= "" then
-			table.insert(out, trimmed)
-		end
-	end
-	return out
-end
 
 local function getCarModel()
 	return seat:FindFirstAncestorOfClass("Model")
@@ -306,7 +165,7 @@ local function refreshSeatEnterPrompts()
 	if not cachedSeatPrompts then
 		cachedSeatPrompts = {}
 		for _, inst in ipairs(car:GetDescendants()) do
-			if inst:IsA("ProximityPrompt") and inst.Name == "PS1_SeatEnterPrompt" then
+			if inst:IsA("ProximityPrompt") and inst.Name == "VS_SeatEnterPrompt" then
 				table.insert(cachedSeatPrompts, inst)
 			end
 		end
@@ -315,7 +174,7 @@ local function refreshSeatEnterPrompts()
 	for _, prompt in ipairs(cachedSeatPrompts) do
 		if prompt and prompt.Parent then
 			local seatObj = prompt.Parent
-			local roleName = getEntryRoleForSeatName(seatObj.Name)
+			local roleName = getDoorRoleForSeatName(seatObj.Name)
 			local doorOpen = true
 			if roleName and state then
 				local doorValue = state:FindFirstChild(roleName)
@@ -394,7 +253,7 @@ local function resolveSpeedScale(unit)
 	if cachedSpeedScale then
 		return cachedSpeedScale[unit]
 	end
-	local mphScale = (gaugesConfig.Gauges and tonumber(gaugesConfig.Gauges.StudsPerSecondToMph)) or 0.681818
+	local mphScale = (config.Gauges and tonumber(config.Gauges.StudsPerSecondToMph)) or 0.681818
 	local kphScale = mphScale * 1.60934
 
 	local car = getCarModel()
@@ -448,7 +307,7 @@ end
 
 local function resolveDialSpec()
 	local speedMaxMph = 180
-	local rpmMax = (gaugesConfig.Gauges and tonumber(gaugesConfig.Gauges.MaxRPM)) or 7000
+	local rpmMax = (config.Gauges and tonumber(config.Gauges.MaxRPM)) or 7000
 	local tune = resolveAChassisTune()
 	if tune then
 		local redline = tonumber(tune.Redline) or rpmMax
@@ -479,10 +338,10 @@ local function initLegacyHudDialGraphics(hud)
 	if not hud or not hud.AdvancedRoot then
 		return
 	end
-	if hud.AdvancedRoot:GetAttribute("PS1_DialsInitialized") == true then
+	if hud.AdvancedRoot:GetAttribute("VS_DialsInitialized") == true then
 		return
 	end
-	hud.AdvancedRoot:SetAttribute("PS1_DialsInitialized", true)
+	hud.AdvancedRoot:SetAttribute("VS_DialsInitialized", true)
 
 	local tune = resolveAChassisTune()
 	local redline = (tune and tonumber(tune.Redline)) or (hud.RpmMax or 7000)
@@ -999,21 +858,19 @@ local windowLockEnabled = false
 local doorLockEnabled = false
 local mirrorSide = "L"
 local function isWindowAction(action)
-	if type(action) ~= "string" then
-		return false
-	end
-	if windowAllAction == action then
-		return true
-	end
-	for _, actionName in pairs(windowActionByRole) do
-		if actionName == action then
-			return true
-		end
-	end
-	return false
+	return action == "ToggleWindowFL"
+		or action == "ToggleWindowFR"
+		or action == "ToggleWindowRL"
+		or action == "ToggleWindowRR"
+		or action == "ToggleWindowsAll"
 end
 local function isDoorAction(action)
-	return type(action) == "string" and entryActionRoles[action] ~= nil
+	return action == "ToggleDoorFL"
+		or action == "ToggleDoorFR"
+		or action == "ToggleDoorRL"
+		or action == "ToggleDoorRR"
+		or action == "ToggleDoorSL"
+		or action == "ToggleDoorSR"
 end
 local function isActionBlockedByLocks(action)
 	if windowLockEnabled and isWindowAction(action) then
@@ -1051,12 +908,10 @@ if hud and hud.WindowControls then
 	hud.WindowControls.MirrorL.MouseButton1Click:Connect(function()
 		mirrorSide = "L"
 		refreshWindowControlUi()
-		remote:FireServer("SelectMirrorLeft")
 	end)
 	hud.WindowControls.MirrorR.MouseButton1Click:Connect(function()
 		mirrorSide = "R"
 		refreshWindowControlUi()
-		remote:FireServer("SelectMirrorRight")
 	end)
 	local pulseBtn = function(btn)
 		local old = btn.BackgroundColor3
@@ -1068,32 +923,19 @@ if hud and hud.WindowControls then
 			end
 		end)
 	end
-	hud.WindowControls.MirrorUp.MouseButton1Click:Connect(function()
-		pulseBtn(hud.WindowControls.MirrorUp)
-		remote:FireServer("AdjustMirrorUp")
-	end)
-	hud.WindowControls.MirrorDown.MouseButton1Click:Connect(function()
-		pulseBtn(hud.WindowControls.MirrorDown)
-		remote:FireServer("AdjustMirrorDown")
-	end)
-	hud.WindowControls.MirrorLeft.MouseButton1Click:Connect(function()
-		pulseBtn(hud.WindowControls.MirrorLeft)
-		remote:FireServer("AdjustMirrorLeft")
-	end)
-	hud.WindowControls.MirrorRight.MouseButton1Click:Connect(function()
-		pulseBtn(hud.WindowControls.MirrorRight)
-		remote:FireServer("AdjustMirrorRight")
-	end)
+	hud.WindowControls.MirrorUp.MouseButton1Click:Connect(function() pulseBtn(hud.WindowControls.MirrorUp) end)
+	hud.WindowControls.MirrorDown.MouseButton1Click:Connect(function() pulseBtn(hud.WindowControls.MirrorDown) end)
+	hud.WindowControls.MirrorLeft.MouseButton1Click:Connect(function() pulseBtn(hud.WindowControls.MirrorLeft) end)
+	hud.WindowControls.MirrorRight.MouseButton1Click:Connect(function() pulseBtn(hud.WindowControls.MirrorRight) end)
 	refreshWindowControlUi()
 end
 if hud and hud.WindowSwitches then
-	local byRole = {}
-	for roleName, actionName in pairs(windowActionByRole) do
-		local suffix = string.match(roleName, "^Window(%u%u)$")
-		if suffix then
-			byRole[suffix] = actionName
-		end
-	end
+	local byRole = {
+		FL = "ToggleWindowFL",
+		FR = "ToggleWindowFR",
+		RL = "ToggleWindowRL",
+		RR = "ToggleWindowRR",
+	}
 	for key, sw in pairs(hud.WindowSwitches) do
 		local action = byRole[key]
 		if sw and action then
@@ -1209,7 +1051,7 @@ if hud and hud.WindowPanel and hud.MainPanel and hud.WindowControls and hud.Wind
 end
 if hud then
 	local tune = resolveAChassisTune()
-	local redline = (tune and tonumber(tune.Redline)) or (hud.RpmMax or ((gaugesConfig.Gauges and tonumber(gaugesConfig.Gauges.MaxRPM)) or 7000))
+	local redline = (tune and tonumber(tune.Redline)) or (hud.RpmMax or ((config.Gauges and tonumber(config.Gauges.MaxRPM)) or 7000))
 	local shiftRpm = (tune and tonumber(tune.ShiftRPM)) or redline
 	if tune and tune.Electric and not tune.Engine and tonumber(tune.E_Redline) then
 		redline = tonumber(tune.E_Redline)
@@ -1302,64 +1144,33 @@ local function makeSound(name, spec)
 	if not soundId then
 		return nil
 	end
-
-	local found = {}
-	for _, child in ipairs(seat:GetChildren()) do
-		if child:IsA("Sound") and child.Name == name then
-			table.insert(found, child)
-		end
-	end
-	local s = found[1]
-	for i = 2, #found do
-		found[i]:Stop()
-		found[i]:Destroy()
-	end
-	if not s then
-		s = Instance.new("Sound")
-		s.Name = name
-		s.Parent = seat
-	else
-		s:Stop()
-	end
+	local s = Instance.new("Sound")
+	s.Name = name
 	s.SoundId = soundId
 	s.Volume = tonumber(spec.Volume) or 0.5
 	s.Looped = spec.Looped == true
 	s.RollOffMode = Enum.RollOffMode.InverseTapered
 	s.RollOffMaxDistance = 90
+	s.Parent = seat
 	return s
 end
 
-local soundCfg = mergePluginSounds(config.Sounds or {}, bridge:FindFirstChild("PluginSounds"))
-local pluginClientAudioRules = loadPluginClientAudioRules(bridge:FindFirstChild("PluginClientAudio"))
+local soundCfg = config.Sounds or {}
 local sounds = {
-	EngineStart = makeSound("PS1_EngineStart", soundCfg.EngineStart),
-	EngineIdle = makeSound("PS1_EngineIdle", soundCfg.EngineIdle),
-	EngineRev = makeSound("PS1_EngineRev", soundCfg.EngineRev),
-	ExhaustRumble = makeSound("PS1_ExhaustRumble", soundCfg.ExhaustRumble),
-	Transmission = makeSound("PS1_Transmission", soundCfg.Transmission),
-	Reverse = makeSound("PS1_Reverse", soundCfg.Reverse),
-	Turbo = makeSound("PS1_Turbo", soundCfg.Turbo),
-	Shift = makeSound("PS1_Shift", soundCfg.Shift),
-	Indicator = makeSound("PS1_Indicator", soundCfg.Indicator),
-	DoorChime = makeSound("PS1_DoorChime", soundCfg.DoorChime),
-	DoorLock = makeSound("PS1_DoorLock", soundCfg.DoorLock),
-	DoorUnlock = makeSound("PS1_DoorUnlock", soundCfg.DoorUnlock),
-	DoorClose = makeSound("PS1_DoorClose", soundCfg.DoorClose),
-	TrunkPop = makeSound("PS1_TrunkPop", soundCfg.TrunkPop),
-	TrunkClose = makeSound("PS1_TrunkClose", soundCfg.TrunkClose),
-	HoodClose = makeSound("PS1_HoodClose", soundCfg.HoodClose),
-	WindowWind = makeSound("PS1_WindowWind", soundCfg.WindowWind),
-	EmergencySirenPolice = makeSound("PS1_EmergencySirenPolice", soundCfg.EmergencySirenPolice),
-	EmergencySirenAmbulance = makeSound("PS1_EmergencySirenAmbulance", soundCfg.EmergencySirenAmbulance),
-	EmergencySirenFiretruck = makeSound("PS1_EmergencySirenFiretruck", soundCfg.EmergencySirenFiretruck),
-	Horn = makeSound("PS1_Horn", soundCfg.Horn),
+	EngineStart = makeSound("VS_EngineStart", soundCfg.EngineStart),
+	EngineIdle = makeSound("VS_EngineIdle", soundCfg.EngineIdle),
+	EngineRev = makeSound("VS_EngineRev", soundCfg.EngineRev),
+	ExhaustRumble = makeSound("VS_ExhaustRumble", soundCfg.ExhaustRumble),
+	Transmission = makeSound("VS_Transmission", soundCfg.Transmission),
+	Reverse = makeSound("VS_Reverse", soundCfg.Reverse),
+	Turbo = makeSound("VS_Turbo", soundCfg.Turbo),
+	Shift = makeSound("VS_Shift", soundCfg.Shift),
+	Indicator = makeSound("VS_Indicator", soundCfg.Indicator),
+	DoorChime = makeSound("VS_DoorChime", soundCfg.DoorChime),
+	DoorLock = makeSound("VS_DoorLock", soundCfg.DoorLock),
+	DoorUnlock = makeSound("VS_DoorUnlock", soundCfg.DoorUnlock),
+	Horn = makeSound("VS_Horn", soundCfg.Horn),
 }
-
-for soundName, spec in pairs(soundCfg) do
-	if sounds[soundName] == nil and type(spec) == "table" then
-		sounds[soundName] = makeSound("PS1_" .. soundName, spec)
-	end
-end
 
 local function playOneShot(sound)
 	if sound then
@@ -1368,6 +1179,15 @@ local function playOneShot(sound)
 		sound:Play()
 	end
 end
+
+remote.OnClientEvent:Connect(function(eventName, payload)
+	if eventName == "DoorLockSfx" then
+		local locked = payload == true
+		playOneShot(locked and sounds.DoorLock or sounds.DoorUnlock)
+		doorLockEnabled = locked
+		refreshWindowControlUi()
+	end
+end)
 
 local function setLoopPlaying(sound, on)
 	if not sound then
@@ -1398,22 +1218,22 @@ local function ensureSoundFX(sound)
 	if not sound then
 		return nil, nil
 	end
-	local eq = sound:FindFirstChild("PS1_EQ")
+	local eq = sound:FindFirstChild("VS_EQ")
 	if not eq or not eq:IsA("EqualizerSoundEffect") then
 		if eq then
 			eq:Destroy()
 		end
 		eq = Instance.new("EqualizerSoundEffect")
-		eq.Name = "PS1_EQ"
+		eq.Name = "VS_EQ"
 		eq.Parent = sound
 	end
-	local dist = sound:FindFirstChild("PS1_Distortion")
+	local dist = sound:FindFirstChild("VS_Distortion")
 	if not dist or not dist:IsA("DistortionSoundEffect") then
 		if dist then
 			dist:Destroy()
 		end
 		dist = Instance.new("DistortionSoundEffect")
-		dist.Name = "PS1_Distortion"
+		dist.Name = "VS_Distortion"
 		dist.Parent = sound
 	end
 	return eq, dist
@@ -1476,16 +1296,37 @@ local function isGearAllowedForTransmission(gearText)
 	return transmissionGears[g] == true
 end
 
-local function actionRequiresPower(action)
-	return pluginPowerActions[action] == true
-end
+local hornDown = false
+local ignitionButtonHeld = false
 
-local function hasVehiclePower()
-	local isOnValue = resolveAChassisIgnitionValues()
-	local state = getStateFolder()
-	local accessoryValue = state and state:FindFirstChild("AccessoryOn")
-	return ((accessoryValue and accessoryValue:IsA("BoolValue")) and accessoryValue.Value)
-		or ((isOnValue and isOnValue:IsA("BoolValue")) and isOnValue.Value)
+local function onIgnitionInput(input, gameProcessedEvent)
+	if gameProcessedEvent and not (input.KeyCode == IGNITION_KEYBOARD or input.KeyCode == IGNITION_CONTROLLER) then
+		return
+	end
+	if not isDriverSeat then
+		return
+	end
+	if not isDrivingThisVehicle() then
+		return
+	end
+	if not (input.KeyCode == IGNITION_KEYBOARD or input.KeyCode == IGNITION_CONTROLLER) then
+		return
+	end
+	local _, isStartingValue = resolveAChassisIgnitionValues()
+	if input.UserInputState == Enum.UserInputState.Begin then
+		ignitionButtonHeld = true
+		remote:FireServer("IgnitionInput", "Begin")
+	elseif input.UserInputState == Enum.UserInputState.End then
+		ignitionButtonHeld = false
+		if isStartingValue and isStartingValue:IsA("BoolValue") then
+			isStartingValue.Value = false
+		end
+		if sounds and sounds.EngineStart and sounds.EngineStart.IsPlaying then
+			sounds.EngineStart:Stop()
+			sounds.EngineStart.TimePosition = 0
+		end
+		remote:FireServer("IgnitionInput", "End")
+	end
 end
 
 UserInputService.InputBegan:Connect(function(input, gp)
@@ -1525,39 +1366,17 @@ UserInputService.InputBegan:Connect(function(input, gp)
 	if not isDrivingThisVehicle() then
 		return
 	end
+	if input.KeyCode == IGNITION_KEYBOARD or input.KeyCode == IGNITION_CONTROLLER then
+		return
+	end
 	if input.KeyCode == EXIT_VEHICLE_KEY then
 		remote:FireServer("TryExitVehicle")
 		return
 	end
-	local holdPhaseBinding = pluginHoldPhaseBindingsByKey[input.KeyCode]
-	if holdPhaseBinding then
-		local holdAction = holdPhaseBinding.Action
-		if not canUseActionForSeat(holdAction) then
-			return
-		end
-		if isActionBlockedByLocks(holdAction) then
-			return
-		end
-		if not pluginHeldActions[holdAction] then
-			pluginHeldActions[holdAction] = true
-			remote:FireServer(holdAction, "Begin")
-		end
-		return
-	end
-	local holdAction = pluginHoldBoolActionsByKey[input.KeyCode]
-	if holdAction then
-		if not canUseActionForSeat(holdAction) then
-			return
-		end
-		if isActionBlockedByLocks(holdAction) then
-			return
-		end
-		if actionRequiresPower(holdAction) and not hasVehiclePower() then
-			return
-		end
-		if not pluginHeldActions[holdAction] then
-			pluginHeldActions[holdAction] = true
-			remote:FireServer(holdAction, true)
+	if input.KeyCode == config.Keybinds.Horn then
+		if not hornDown then
+			hornDown = true
+			remote:FireServer("SetHorn", true)
 		end
 		return
 	end
@@ -1568,8 +1387,26 @@ UserInputService.InputBegan:Connect(function(input, gp)
 		if isActionBlockedByLocks(action) then
 			return
 		end
-		if actionRequiresPower(action) then
-			if not hasVehiclePower() then
+		local requiresPower = (action == "CycleHeadlights")
+			or (action == "ToggleFog")
+			or (action == "ToggleLeftSignal")
+			or (action == "ToggleRightSignal")
+			or (action == "ToggleHazards")
+			or (action == "ToggleWindowFL")
+			or (action == "ToggleWindowFR")
+			or (action == "ToggleWindowRL")
+			or (action == "ToggleWindowRR")
+			or (action == "ToggleWindowsAll")
+			or (action == "TogglePopups")
+			or (action == "ToggleWipers")
+			or ((action == "ToggleEmergency") and ((config.Emergency and config.Emergency.RequirePower) == true))
+		if requiresPower then
+			local isOnValue = resolveAChassisIgnitionValues()
+			local state = getStateFolder()
+			local accessoryValue = state and state:FindFirstChild("AccessoryOn")
+			local hasPower = ((accessoryValue and accessoryValue:IsA("BoolValue")) and accessoryValue.Value)
+				or ((isOnValue and isOnValue:IsA("BoolValue")) and isOnValue.Value)
+			if not hasPower then
 				return
 			end
 		end
@@ -1581,27 +1418,17 @@ UserInputService.InputEnded:Connect(function(input, gp)
 	if gp then
 		return
 	end
-	local holdPhaseBinding = pluginHoldPhaseBindingsByKey[input.KeyCode]
-	if holdPhaseBinding and pluginHeldActions[holdPhaseBinding.Action] then
-		pluginHeldActions[holdPhaseBinding.Action] = nil
-		if holdPhaseBinding.StopSounds ~= "" then
-			for soundName in string.gmatch(holdPhaseBinding.StopSounds, "[^,]+") do
-				local sound = sounds and sounds[soundName]
-				if sound and sound.IsPlaying then
-					sound:Stop()
-					sound.TimePosition = 0
-				end
-			end
-		end
-		remote:FireServer(holdPhaseBinding.Action, "End")
+	if input.KeyCode == IGNITION_KEYBOARD or input.KeyCode == IGNITION_CONTROLLER then
 		return
 	end
-	local holdAction = pluginHoldBoolActionsByKey[input.KeyCode]
-	if holdAction and pluginHeldActions[holdAction] then
-		pluginHeldActions[holdAction] = nil
-		remote:FireServer(holdAction, false)
+	if input.KeyCode == config.Keybinds.Horn and hornDown then
+		hornDown = false
+		remote:FireServer("SetHorn", false)
 	end
 end)
+
+UserInputService.InputBegan:Connect(onIgnitionInput)
+UserInputService.InputEnded:Connect(onIgnitionInput)
 
 local reverseSent = nil
 task.spawn(function()
@@ -1642,9 +1469,11 @@ task.spawn(function()
 	end
 end)
 
+local lastIndicatorPulse = nil
+local lastDoorChimePulse = nil
+local lastEngineStartPulse = nil
 local lastGearForShift = nil
 local lastDoorLockedObserved = nil
-local pluginAudioStateCache = {}
 
 local function syncDoorLockFromState()
 	local state = getStateFolder()
@@ -1679,7 +1508,7 @@ task.spawn(function()
 	end
 end)
 
-RunService.RenderStepped:Connect(function(dt)
+RunService.RenderStepped:Connect(function()
 	updateJumpLock()
 	refreshSeatEnterPrompts()
 	local showDashHud = isDriverSeat and isDrivingThisVehicle()
@@ -1698,21 +1527,17 @@ RunService.RenderStepped:Connect(function(dt)
 	local tireWearValue = state:FindFirstChild("TireWear")
 	local engineWearValue = state:FindFirstChild("EngineWear")
 	local engineOnValue = state:FindFirstChild("EngineOn")
+	local hornValue = state:FindFirstChild("Horn")
 	local reverseValue = state:FindFirstChild("Reverse")
-	local emergencyOnValue = state:FindFirstChild("EmergencyOn")
-	local emergencySirenTypeValue = state:FindFirstChild("EmergencySirenType")
+	local indicatorPulseValue = state:FindFirstChild("IndicatorPulse")
+	local doorChimePulseValue = state:FindFirstChild("DoorChimePulse")
+	local engineStartPulseValue = state:FindFirstChild("EngineStartPulse")
 	local windowFLValue = state:FindFirstChild("WindowFL")
 	local windowFRValue = state:FindFirstChild("WindowFR")
 	local windowRLValue = state:FindFirstChild("WindowRL")
 	local windowRRValue = state:FindFirstChild("WindowRR")
-	local doorFLValue = state:FindFirstChild("DoorFL")
-	local doorFRValue = state:FindFirstChild("DoorFR")
-	local doorRLValue = state:FindFirstChild("DoorRL")
-	local doorRRValue = state:FindFirstChild("DoorRR")
-	local doorSLValue = state:FindFirstChild("DoorSL")
-	local doorSRValue = state:FindFirstChild("DoorSR")
 
-	local speedTextUnit = (gaugesConfig.Gauges and gaugesConfig.Gauges.SpeedUnit) or "MPH"
+	local speedTextUnit = (config.Gauges and config.Gauges.SpeedUnit) or "MPH"
 	local normalizedUnit = string.upper(speedTextUnit) == "KPH" and "KPH" or "MPH"
 
 	local speedTextValue = 0
@@ -1732,7 +1557,7 @@ RunService.RenderStepped:Connect(function(dt)
 
 	local rpmFromAChassis = aValues and aValues:FindFirstChild("RPM")
 	local rpm = (rpmFromAChassis and rpmFromAChassis:IsA("NumberValue")) and rpmFromAChassis.Value or ((rpmValue and rpmValue:IsA("NumberValue")) and rpmValue.Value or 0)
-	local idleRpmFloor = (gaugesConfig.Gauges and tonumber(gaugesConfig.Gauges.IdleRPM)) or 800
+	local idleRpmFloor = (config.Gauges and tonumber(config.Gauges.IdleRPM)) or 800
 	if engineOnValue and engineOnValue:IsA("BoolValue") and engineOnValue.Value then
 		rpm = math.max(rpm, idleRpmFloor)
 	end
@@ -1783,7 +1608,7 @@ RunService.RenderStepped:Connect(function(dt)
 			hud.EngineWearText.Text = string.format("ENG %d%%", math.clamp(math.floor(engineWear + 0.5), 0, 100))
 		end
 		local tune = resolveAChassisTune()
-		local redline = (tune and tonumber(tune.Redline)) or (hud.RpmMax or ((gaugesConfig.Gauges and gaugesConfig.Gauges.MaxRPM) or 7000))
+		local redline = (tune and tonumber(tune.Redline)) or (hud.RpmMax or ((config.Gauges and config.Gauges.MaxRPM) or 7000))
 		if tune and tune.Electric and not tune.Engine and tonumber(tune.E_Redline) then
 			redline = tonumber(tune.E_Redline)
 		end
@@ -1869,7 +1694,7 @@ RunService.RenderStepped:Connect(function(dt)
 	if aStartingValue and aStartingValue:IsA("BoolValue") then
 		aStartingValue.Value = ignitionStarting
 	end
-		local reverseOn = (reverseValue and reverseValue:IsA("BoolValue")) and reverseValue.Value or false
+	local reverseOn = (reverseValue and reverseValue:IsA("BoolValue")) and reverseValue.Value or false
 	local soundsEnabled = soundCfg.Enabled ~= false
 	if soundsEnabled then
 		local throttleFloat = isDriverSeat and seat.ThrottleFloat or (((seat and seat:IsA("VehicleSeat")) and seat.ThrottleFloat) or 0)
@@ -1881,32 +1706,24 @@ RunService.RenderStepped:Connect(function(dt)
 		setLoopPlaying(sounds.Turbo, engineOn and totalBoost > 0.1)
 		local transmissionOn = engineOn and isGearAllowedForTransmission(gearText)
 		setLoopPlaying(sounds.Transmission, transmissionOn)
-		local anyWindowOpen =
-			(windowFLValue and windowFLValue:IsA("BoolValue") and windowFLValue.Value)
-			or (windowFRValue and windowFRValue:IsA("BoolValue") and windowFRValue.Value)
-			or (windowRLValue and windowRLValue:IsA("BoolValue") and windowRLValue.Value)
-			or (windowRRValue and windowRRValue:IsA("BoolValue") and windowRRValue.Value)
-		local windowWindMinSpeed = tonumber(soundCfg.WindowWind and soundCfg.WindowWind.MinSpeedMph) or 8
-		local canHearWindowWind = isSeatedInThisVehicle() and anyWindowOpen and (math.abs(speedTextValue) >= windowWindMinSpeed)
-		setLoopPlaying(sounds.WindowWind, canHearWindowWind)
 
 		-- Blend engine timbre between off-throttle and on-throttle using EQ/distortion.
 		applyThrottleTimbre(sounds.EngineRev, timbreTargets.EngineRev, throttleNorm)
 		applyThrottleTimbre(sounds.ExhaustRumble, timbreTargets.ExhaustRumble, throttleNorm)
 		if sounds.EngineRev then
-			local maxRpm = (gaugesConfig.Gauges and gaugesConfig.Gauges.MaxRPM) or 7000
+			local maxRpm = (config.Gauges and config.Gauges.MaxRPM) or 7000
 			local rpmNorm = math.clamp(rpm / maxRpm, 0, 1)
 			sounds.EngineRev.PlaybackSpeed = 0.85 + (rpmNorm * 0.7)
 			sounds.EngineRev.Volume = ((soundCfg.EngineRev and tonumber(soundCfg.EngineRev.Volume)) or 0.3) * (0.2 + rpmNorm * 0.8)
 		end
 		if sounds.ExhaustRumble then
-			local maxRpm = (gaugesConfig.Gauges and gaugesConfig.Gauges.MaxRPM) or 7000
+			local maxRpm = (config.Gauges and config.Gauges.MaxRPM) or 7000
 			local rpmNorm = math.clamp(rpm / maxRpm, 0, 1)
 			sounds.ExhaustRumble.PlaybackSpeed = 0.78 + (rpmNorm * 0.5)
 			sounds.ExhaustRumble.Volume = ((soundCfg.ExhaustRumble and tonumber(soundCfg.ExhaustRumble.Volume)) or 0.28) * (0.35 + rpmNorm * 0.65)
 		end
 		if sounds.Reverse then
-			local maxRpm = (gaugesConfig.Gauges and gaugesConfig.Gauges.MaxRPM) or 7000
+			local maxRpm = (config.Gauges and config.Gauges.MaxRPM) or 7000
 			local rpmNorm = math.clamp(rpm / maxRpm, 0, 1)
 			sounds.Reverse.PlaybackSpeed = 0.95 + (rpmNorm * 0.15)
 		end
@@ -1920,10 +1737,9 @@ RunService.RenderStepped:Connect(function(dt)
 			sounds.Transmission.PlaybackSpeed = 0.85 + speedNorm * 0.8
 			sounds.Transmission.Volume = ((soundCfg.Transmission and tonumber(soundCfg.Transmission.Volume)) or 0.22) * (0.25 + speedNorm * 0.75)
 		end
-		if sounds.WindowWind then
-			local windSpeedNorm = math.clamp(math.abs(speedTextValue) / 120, 0, 1)
-			sounds.WindowWind.PlaybackSpeed = 0.8 + windSpeedNorm * 0.6
-			sounds.WindowWind.Volume = ((soundCfg.WindowWind and tonumber(soundCfg.WindowWind.Volume)) or 0.35) * windSpeedNorm
+		if sounds.Horn then
+			local hornOn = (hornValue and hornValue:IsA("BoolValue")) and hornValue.Value or false
+			setLoopPlaying(sounds.Horn, hornOn)
 		end
 		if sounds.Shift then
 			if lastGearForShift ~= nil and gear ~= lastGearForShift and engineOn then
@@ -1932,77 +1748,34 @@ RunService.RenderStepped:Connect(function(dt)
 			lastGearForShift = gear
 		end
 
-		local emergencyOn = (emergencyOnValue and emergencyOnValue:IsA("BoolValue")) and emergencyOnValue.Value or false
-		local sirenType = (emergencySirenTypeValue and emergencySirenTypeValue:IsA("StringValue")) and emergencySirenTypeValue.Value or tostring(soundCfg.EmergencySirenType or "Police")
-		local sirenKey = string.upper(tostring(sirenType))
-		local activeSiren = sounds.EmergencySirenPolice
-		if sirenKey == "AMBULANCE" then
-			activeSiren = sounds.EmergencySirenAmbulance
-		elseif sirenKey == "FIRETRUCK" or sirenKey == "FIRE" then
-			activeSiren = sounds.EmergencySirenFiretruck
+		local indicatorPulse = (indicatorPulseValue and indicatorPulseValue:IsA("BoolValue")) and indicatorPulseValue.Value or false
+		if lastIndicatorPulse ~= nil and indicatorPulse ~= lastIndicatorPulse then
+			playOneShot(sounds.Indicator)
 		end
-		setLoopPlaying(sounds.EmergencySirenPolice, emergencyOn and activeSiren == sounds.EmergencySirenPolice)
-		setLoopPlaying(sounds.EmergencySirenAmbulance, emergencyOn and activeSiren == sounds.EmergencySirenAmbulance)
-		setLoopPlaying(sounds.EmergencySirenFiretruck, emergencyOn and activeSiren == sounds.EmergencySirenFiretruck)
+		lastIndicatorPulse = indicatorPulse
 
-		for _, rule in ipairs(pluginClientAudioRules) do
-			local sound = sounds[rule.Sound]
-			if sound then
-				local cacheKey = rule.Type .. ":" .. tostring(rule.State or rule.States or "") .. ":" .. rule.Sound
-				local previousValue = pluginAudioStateCache[cacheKey]
-				if rule.Type == "AnyTrueLoop" or rule.Type == "AllFalseTransition" then
-					local anyOn = false
-					for _, stateName in ipairs(parseStateList(rule.States)) do
-						local valueObj = state:FindFirstChild(stateName)
-						if valueObj and valueObj.Value == true then
-							anyOn = true
-							break
-						end
-					end
-					if rule.Type == "AnyTrueLoop" then
-						setLoopPlaying(sound, anyOn)
-					elseif previousValue ~= nil and previousValue and (not anyOn) then
-						playOneShot(sound)
-					end
-					pluginAudioStateCache[cacheKey] = anyOn
-				else
-					local stateValue = state:FindFirstChild(rule.State)
-					if stateValue then
-						local currentValue = stateValue.Value
-						if rule.Type == "Pulse" then
-							if previousValue ~= nil and currentValue ~= previousValue then
-								playOneShot(sound)
-							end
-						elseif rule.Type == "TransitionFalse" then
-							if previousValue ~= nil and previousValue and (not currentValue) then
-								playOneShot(sound)
-							end
-						elseif rule.Type == "TransitionTrue" then
-							if previousValue ~= nil and (not previousValue) and currentValue then
-								playOneShot(sound)
-							end
-						elseif rule.Type == "StateLoop" then
-							setLoopPlaying(sound, currentValue == true)
-						end
-						pluginAudioStateCache[cacheKey] = currentValue
-					end
-				end
-			end
+		local doorPulse = (doorChimePulseValue and doorChimePulseValue:IsA("IntValue")) and doorChimePulseValue.Value or 0
+		if lastDoorChimePulse ~= nil and doorPulse ~= lastDoorChimePulse then
+			playOneShot(sounds.DoorChime)
 		end
+		lastDoorChimePulse = doorPulse
+
+		local enginePulse = (engineStartPulseValue and engineStartPulseValue:IsA("IntValue")) and engineStartPulseValue.Value or 0
+		if lastEngineStartPulse ~= nil and enginePulse ~= lastEngineStartPulse then
+			playOneShot(sounds.EngineStart)
+		end
+		lastEngineStartPulse = enginePulse
 
 		-- Startup pitch follows RPM while ignition phase is active.
 		if sounds.EngineStart and sounds.EngineStart.IsPlaying then
 			local tune = resolveAChassisTune()
-			local ignRpm = (tune and tonumber(tune.IgnitionRPM)) or ((gaugesConfig.Gauges and tonumber(gaugesConfig.Gauges.IdleRPM)) or 800)
+			local ignRpm = (tune and tonumber(tune.IgnitionRPM)) or ((config.Gauges and tonumber(config.Gauges.IdleRPM)) or 800)
 			ignRpm = math.max(1, ignRpm)
 			local rpmNorm = math.clamp(rpm / ignRpm, 0, 1)
 			sounds.EngineStart.PlaybackSpeed = 0.88 + (0.42 * rpmNorm)
 		end
-	else
-		stopAllSounds()
 	end
 end)
-
 
 player.CharacterAdded:Connect(function()
 	task.defer(function()
